@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -7,6 +8,57 @@ from typing import Any, Callable
 from .logger import get_logger
 
 MAX_TOOL_OUTPUT = 8 * 1024
+
+
+def _sanitize_json_text(text: str) -> tuple[str, bool]:
+    """对 LLM 输出做 JSON 截断处理, 去除多余闭合 / 尾随噪声.
+
+    Returns: (sanitized_text, was_fixed)
+    - 已是合法 JSON: 原样返回, was_fixed=False
+    - 有尾随多余 } 或 }\n噪声: 截断到首个 depth=0 闭合点, was_fixed=True
+    - 截断后非合法 JSON: 返回 ('', False) (调用方走原始文本兜底)
+    """
+    if not text:
+        return text, False
+    s = text.strip()
+    if not s:
+        return text, False
+    try:
+        json.loads(s)
+        return text, False
+    except Exception:
+        pass
+    # 深度截断: 从首个 { 开始, 扫到首个 depth=0 闭合
+    start = s.find('{')
+    if start < 0:
+        return text, False
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(s)):
+        ch = s[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                candidate = s[start:i + 1]
+                try:
+                    json.loads(candidate)
+                    return candidate, True
+                except Exception:
+                    return text, False
+    return text, False
 
 
 @dataclass
@@ -51,7 +103,7 @@ def map_sdk_message(msg: Any, seq: SeqCounter, turn_id: str) -> list[ServerEvent
     elif cls_name == 'StreamEvent':
         return _map_stream(msg, seq, turn_id)
     elif cls_name == 'ResultMessage':
-        return [_map_result(msg, seq, turn_id)]
+        return [_map_result(msg, seq, turn_id, logger)]
     elif cls_name == 'CommandLifecycleMessage':
         return _map_command_lifecycle(msg, seq, turn_id, logger)
     else:
@@ -130,7 +182,7 @@ def _map_stream(msg: Any, seq: SeqCounter, turn_id: str) -> list[ServerEvent] | 
     return None
 
 
-def _map_result(msg: Any, seq: SeqCounter, turn_id: str) -> ServerEvent:
+def _map_result(msg: Any, seq: SeqCounter, turn_id: str, logger: Any = None) -> ServerEvent:
     is_error = getattr(msg, 'is_error', False)
     subtype = getattr(msg, 'subtype', 'unknown')
 
@@ -142,13 +194,21 @@ def _map_result(msg: Any, seq: SeqCounter, turn_id: str) -> ServerEvent:
             'errors': getattr(msg, 'errors', None),
         })
 
-    return _ev(seq.next, turn_id, 'turn.done', {
-        'text': getattr(msg, 'result', '') or '',
+    raw = getattr(msg, 'result', '') or ''
+    sanitized, was_fixed = _sanitize_json_text(raw)
+    payload = {
+        'text': sanitized,
         'numTurns': getattr(msg, 'num_turns', None),
         'durationMs': getattr(msg, 'duration_ms', None),
         'totalCredits': getattr(msg, 'total_credits', None),
         'sessionId': getattr(msg, 'session_id', None),
-    })
+    }
+    if was_fixed:
+        # LLM 输出有尾随多余 } 或噪声, 后端已截断修复 (截断前预留 200 字符供前端 debug)
+        payload['_jsonSanitized'] = True
+        payload['_rawBefore'] = raw[:600]
+        logger.warning(f'JSON sanitized for turn done (was fixed), original_len={len(raw)}, sanitized_len={len(sanitized)}')
+    return _ev(seq.next, turn_id, 'turn.done', payload)
 
 
 def _map_command_lifecycle(msg: Any, seq: SeqCounter, turn_id: str, logger: Any) -> list[ServerEvent] | None:
