@@ -59,9 +59,10 @@ def create_app(config: Config) -> FastAPI:
     async def auth_middleware(request: Request, call_next):
         if request.url.path in ('/healthz', '/readyz'):
             return await call_next(request)
-        api_key = request.headers.get('x-api-key', '')
-        if api_key != config.server.api_key:
-            return Response(status_code=401, content='{"error":"Invalid or missing X-API-Key"}', media_type='application/json')
+        if config.server.api_key:
+            api_key = request.headers.get('x-api-key', '')
+            if api_key != config.server.api_key:
+                return Response(status_code=401, content='{"error":"Invalid or missing X-API-Key"}', media_type='application/json')
         return await call_next(request)
 
     sessions.init_routes(registry, runner, config)

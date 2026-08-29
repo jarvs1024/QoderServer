@@ -55,7 +55,7 @@ Python 3.10+ / **FastAPI** + **uvicorn** + `qoder-agent-sdk`
 
 ## API 接口
 
-所有业务接口需要 `X-API-Key` 请求头进行鉴权（`/healthz` 和 `/readyz` 除外）。
+当配置了 `server.apiKey` 时，业务接口需要 `X-API-Key` 请求头鉴权（`/healthz` 和 `/readyz` 除外）。`apiKey` 留空则免鉴权。
 
 ### 健康检查
 
@@ -526,7 +526,7 @@ curl /v1/tasks/:taskId       # → { status:"done", result:"超时导致..." }
 server:
   port: 8080
   host: 0.0.0.0
-  apiKey: ${SERVER_API_KEY}          # 前端调用凭证（X-API-Key 头）
+  apiKey: ''                       # 留空则免鉴权；填写后前端需带 X-API-Key 头
   bodyLimit: 8mb
   corsOrigins: ["http://localhost:3000"]
 

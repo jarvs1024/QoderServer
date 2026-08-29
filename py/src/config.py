@@ -51,7 +51,7 @@ def _load_dotenv() -> None:
 class ServerConfig(CamelModel):
     port: int = 8080
     host: str = '0.0.0.0'
-    api_key: str = Field(min_length=1)
+    api_key: str = ''
     body_limit: str = '8mb'
     cors_origins: list[str] = ['http://localhost:3000']
 
