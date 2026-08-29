@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from .logger import get_logger
+
+MAX_TOOL_OUTPUT = 8 * 1024
+
+
+@dataclass
+class ServerEvent:
+    seq: int = 0
+    ts: int = field(default_factory=lambda: int(time.time() * 1000))
+    turn_id: str = ''
+    type: str = ''
+    payload: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'seq': self.seq,
+            'ts': self.ts,
+            'turnId': self.turn_id,
+            'type': self.type,
+            'payload': self.payload,
+        }
+
+
+class SeqCounter:
+    def __init__(self) -> None:
+        self._n = 0
+
+    def next(self) -> int:
+        self._n += 1
+        return self._n
+
+
+def _ev(seq_fn: Callable[[], int], turn_id: str, etype: str, payload: dict) -> ServerEvent:
+    return ServerEvent(seq=seq_fn(), turn_id=turn_id, type=etype, payload=payload)
+
+
+def map_sdk_message(msg: Any, seq: SeqCounter, turn_id: str) -> list[ServerEvent] | None:
+    logger = get_logger()
+    cls_name = type(msg).__name__
+
+    if cls_name == 'SystemMessage':
+        return _map_system(msg, seq, turn_id, logger)
+    elif cls_name == 'AssistantMessage':
+        return _map_assistant(msg, seq, turn_id)
+    elif cls_name == 'StreamEvent':
+        return _map_stream(msg, seq, turn_id)
+    elif cls_name == 'ResultMessage':
+        return [_map_result(msg, seq, turn_id)]
+    elif cls_name == 'CommandLifecycleMessage':
+        return _map_command_lifecycle(msg, seq, turn_id, logger)
+    else:
+        logger.debug(f'unmapped SDK message class={cls_name}')
+        return None
+
+
+def _map_system(msg: Any, seq: SeqCounter, turn_id: str, logger: Any) -> list[ServerEvent] | None:
+    subtype = msg.subtype
+
+    if subtype == 'init':
+        data = msg.data or {}
+        return [_ev(seq.next, turn_id, 'session.ready', {
+            'sessionId': data.get('session_id'), 'model': data.get('model'),
+            'permissionMode': getattr(msg, 'permissionMode', data.get('permissionMode')),
+        })]
+
+    if subtype == 'api_retry':
+        data = msg.data or {}
+        return [_ev(seq.next, turn_id, 'turn.retry', {
+            'retryCount': data.get('retry_count'), 'reason': data.get('reason'), 'waitMs': data.get('wait_ms'),
+        })]
+
+    if subtype == 'model_queue_status':
+        data = msg.data or {}
+        return [_ev(seq.next, turn_id, 'turn.model_queued', {
+            'status': data.get('status'), 'position': data.get('position'),
+        })]
+
+    if subtype == 'compact_boundary':
+        return [_ev(seq.next, turn_id, 'session.compact', {})]
+
+    if subtype == 'permission_denied':
+        data = msg.data or {}
+        return [_ev(seq.next, turn_id, 'tool.denied', {
+            'toolName': data.get('tool_name'), 'reason': data.get('decision_reason'),
+            'reasonType': data.get('decision_reason_type'),
+        })]
+
+    logger.debug(f'SDK system subtype={subtype}')
+    return None
+
+
+def _map_assistant(msg: Any, seq: SeqCounter, turn_id: str) -> list[ServerEvent] | None:
+    events: list[ServerEvent] = []
+    content = getattr(msg, 'content', None) or []
+
+    for block in content:
+        btype = getattr(block, 'type', None)
+        if btype == 'tool_use':
+            events.append(_ev(seq.next, turn_id, 'tool.call', {
+                'id': getattr(block, 'id', ''), 'name': getattr(block, 'name', ''),
+                'input': getattr(block, 'input', {}),
+            }))
+        # skip text blocks when include_partial_messages is on
+
+    return events if events else None
+
+
+def _map_stream(msg: Any, seq: SeqCounter, turn_id: str) -> list[ServerEvent] | None:
+    event = getattr(msg, 'event', None)
+    if not event or not isinstance(event, dict):
+        return None
+    if event.get('type') != 'content_block_delta':
+        return None
+
+    delta = event.get('delta')
+    if not delta:
+        return None
+    dtype = delta.get('type')
+
+    if dtype == 'text_delta':
+        return [_ev(seq.next, turn_id, 'delta.text', {'text': delta.get('text', '')})]
+    if dtype == 'thinking_delta':
+        return [_ev(seq.next, turn_id, 'delta.thinking', {'thinking': delta.get('thinking', '')})]
+    return None
+
+
+def _map_result(msg: Any, seq: SeqCounter, turn_id: str) -> ServerEvent:
+    is_error = getattr(msg, 'is_error', False)
+    subtype = getattr(msg, 'subtype', 'unknown')
+
+    if is_error:
+        return _ev(seq.next, turn_id, 'turn.error', {
+            'subtype': subtype,
+            'errorCode': getattr(msg, 'error_code', None),
+            'message': '; '.join(getattr(msg, 'errors', None) or []) or subtype,
+            'errors': getattr(msg, 'errors', None),
+        })
+
+    return _ev(seq.next, turn_id, 'turn.done', {
+        'text': getattr(msg, 'result', '') or '',
+        'numTurns': getattr(msg, 'num_turns', None),
+        'durationMs': getattr(msg, 'duration_ms', None),
+        'totalCredits': getattr(msg, 'total_credits', None),
+        'sessionId': getattr(msg, 'session_id', None),
+    })
+
+
+def _map_command_lifecycle(msg: Any, seq: SeqCounter, turn_id: str, logger: Any) -> list[ServerEvent] | None:
+    state = getattr(msg, 'state', None)
+    if state == 'started':
+        return [_ev(seq.next, turn_id, 'turn.start', {'turnId': turn_id})]
+    logger.debug(f'command_lifecycle state={state}')
+    return None

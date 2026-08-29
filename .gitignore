@@ -1,0 +1,26 @@
+# Secrets
+.env
+
+# Node.js
+node_modules/
+dist/
+package-lock.json
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Runtime
+.qoder-server.pid
+
+# Test artifacts
+test-run/
+
+# Tool data
+.workbuddy/
+
+# TypeScript (replaced by Python)
+/src/
+tsconfig.json
+package.json
