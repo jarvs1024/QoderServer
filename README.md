@@ -9,27 +9,25 @@
 ## 快速开始
 
 ```bash
-# 1. 安装依赖
-pip3 install -r py/requirements.txt
+# 1. 初始化（检测 Python、创建目录、生成配置、安装依赖）
+./qoder-server.sh init <your-token>
 
-# 2. 配置 PAT
-echo "QODER_PERSONAL_ACCESS_TOKEN=your-token-here" > .env
-
-# 3. 启动
+# 2. 启动
 ./qoder-server.sh start
 
-# 4. 验证
+# 3. 验证
 curl http://127.0.0.1:8080/healthz
 ```
 
 ### 管理脚本
 
 ```bash
-./qoder-server.sh start       # 启动
-./qoder-server.sh stop        # 停止
-./qoder-server.sh restart     # 重启
-./qoder-server.sh status      # 状态检查（含健康探针）
-./qoder-server.sh logs [N]    # 查看最近 N 行日志
+./qoder-server.sh init [token]   # 初始化目录、配置、依赖
+./qoder-server.sh start          # 启动
+./qoder-server.sh stop           # 停止
+./qoder-server.sh restart        # 重启
+./qoder-server.sh status         # 状态检查（含健康探针）
+./qoder-server.sh logs [N]       # 查看最近 N 行日志
 ```
 
 ---
@@ -48,7 +46,7 @@ Python 3.10+ / **FastAPI** + **uvicorn** + `qoder-agent-sdk`
 前端 ──▶ Nginx :443 ──▶ qoder-server :8080 ──▶ qodercli 子进程 × N
          (buffering off)   FastAPI · 单进程        受并发限制
                                 │
-              .env 密钥 · test-run/config/ 配置 · test-run/logs/ 日志
+         test-run/config/ 配置 · test-run/data/ 数据 · test-run/logs/ 日志
 ```
 
 ---
@@ -526,31 +524,40 @@ curl /v1/tasks/:taskId       # → { status:"done", result:"超时导致..." }
 server:
   port: 8080
   host: 0.0.0.0
-  apiKey: ''                       # 留空则免鉴权；填写后前端需带 X-API-Key 头
-  bodyLimit: 8mb
-  corsOrigins: ["http://localhost:3000"]
+  api_key: ''                         # 留空则免鉴权；填写后前端需带 X-API-Key 头
+  body_limit: 8mb
+  cors_origins: ["http://localhost:3000"]
 
 qoder:
   token: ${QODER_PERSONAL_ACCESS_TOKEN}
-  configDir: ./test-run/data/qoder
-  model: Lite                         # auto | Lite | 具体模型名
+  config_dir: test-run/data/qoder
+  model: auto                         # auto | Lite | 具体模型名
   proxy: null                         # 出网受限时配置
   profile: readonly                   # readonly | workspace
-  persistSession: true
+  persist_session: true
 
 session:
-  maxConcurrent: 8
-  queueMax: 32
-  idleTTL: 600000                     # 空闲 10min 回收
-  maxLifetime: 7200000                # 会话总寿命 2h
-  turnTimeout: 600000                 # 单轮超时 10min
-  maxTurns: 30
-  eventBufferSize: 2000               # SSE 断线续传缓冲
+  max_concurrent: 8
+  queue_max: 32
+  idle_ttl: 600000                    # 空闲 10min 回收
+  max_lifetime: 7200000               # 会话总寿命 2h
+  turn_timeout: 600000                # 单轮超时 10min
+  max_turns: 30
+  event_buffer_size: 2000             # SSE 断线续传缓冲
+
+warm_pool:
+  size: 2
+  idle_ttl: 300000
 
 logging:
   level: info
-  dir: ./test-run/logs
-  logToolInput: false                 # true 才记录完整工具入参
+  dir: test-run/logs
+  retention_days: 14
+  log_tool_input: false               # true 才记录完整工具入参
+
+storage:
+  workspace_root: test-run/data/workspaces
+  workspace_ttl: 604800000
 ```
 
 ---
@@ -571,31 +578,38 @@ logging:
 
 ```
 QoderServer/
-  qoder-server.sh              一键管理脚本（start/stop/restart/status/logs）
-  .env                         密钥（QODER_PERSONAL_ACCESS_TOKEN）
-  docs/
-    QoderServer-设计方案.md     完整设计文档（含 20 条坑位清单）
-  py/
-    main.py                    入口
-    requirements.txt           Python 依赖
-    src/
-      config.py                配置加载 + Pydantic 校验
-      logger.py                结构化日志 + 上下文透传
-      events.py                SDK 消息 → ServerEvent 映射
-      errors.py                错误码分级 + 异常分类 + 重试策略
-      runner.py                QoderRunner：query() 会话管理
-      server.py                FastAPI 应用 + 鉴权 + 生命周期
-      task_store.py            任务持久化存储（状态/结果/事件）
-      artifact_store.py        文件上传存储
-      routes/
-        sessions.py            会话 CRUD + 发消息 + interrupt
-        events.py              SSE 事件流
-        tasks.py               异步任务 + 流式任务 + 查询
-        batches.py             批量任务组 + 进度查询
-        artifacts.py           文件上传/查询/删除
-      session/
-        actor.py               单会话：事件缓冲 + 超时 + interrupt
-        registry.py            会话注册表 + 空闲/寿命扫描回收
+├── qoder-server.sh                  一键管理脚本（init/start/stop/restart/status/logs）
+├── README.md
+├── docs/
+│   └── QoderServer-设计方案.md       完整设计文档（含 20 条坑位清单）
+├── py/
+│   ├── main.py                      入口
+│   ├── requirements.txt             Python 依赖
+│   ├── pytest.ini
+│   ├── src/
+│   │   ├── config.py                配置加载 + Pydantic 校验
+│   │   ├── logger.py                结构化日志 + 按天切分
+│   │   ├── events.py                SDK 消息 → ServerEvent 映射
+│   │   ├── errors.py                错误码分级 + 异常分类 + 重试策略
+│   │   ├── runner.py                QoderRunner：query() 会话管理
+│   │   ├── server.py                FastAPI 应用 + 鉴权 + 生命周期
+│   │   ├── task_store.py            任务持久化存储（状态/结果/事件）
+│   │   ├── artifact_store.py        文件上传存储
+│   │   ├── routes/
+│   │   │   ├── sessions.py          会话 CRUD + 发消息 + interrupt
+│   │   │   ├── events.py            SSE 事件流
+│   │   │   ├── tasks.py             异步任务 + 流式任务 + 查询
+│   │   │   ├── batches.py           批量任务组 + 进度查询
+│   │   │   └── artifacts.py         文件上传/查询/删除
+│   │   └── session/
+│   │       ├── actor.py             单会话：事件缓冲 + 超时 + interrupt
+│   │       └── registry.py          会话注册表 + 空闲/寿命扫描回收
+│   └── tests/
+└── test-run/                        运行时数据（init 自动创建）
+    ├── config/config.yaml           配置文件
+    ├── data/qoder/                  Qoder agent 配置数据
+    ├── data/workspaces/             会话工作区 + 产物存储
+    └── logs/                        服务日志 + 应用日志
 ```
 
 ---

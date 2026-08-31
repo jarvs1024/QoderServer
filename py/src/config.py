@@ -58,7 +58,7 @@ class ServerConfig(CamelModel):
 
 class QoderConfig(CamelModel):
     token: str = Field(min_length=1)
-    config_dir: str = '/var/lib/qoder-server/data/qoder'
+    config_dir: str = 'test-run/data/qoder'
     model: str = 'auto'
     proxy: str | None = None
     profile: str = 'readonly'
@@ -83,13 +83,13 @@ class WarmPoolConfig(CamelModel):
 
 class LoggingConfig(CamelModel):
     level: str = 'info'
-    dir: str = '/var/log/qoder-server'
+    dir: str = 'test-run/logs'
     retention_days: int = 14
     log_tool_input: bool = False
 
 
 class StorageConfig(CamelModel):
-    workspace_root: str = '/var/lib/qoder-server/data/workspaces'
+    workspace_root: str = 'test-run/data/workspaces'
     workspace_ttl: int = 604_800_000
 
 

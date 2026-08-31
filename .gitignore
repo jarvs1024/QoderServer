@@ -1,6 +1,13 @@
 # Secrets
 .env
 
+# Local packaging
+dist_pkgs/
+
+# Temp files
+.git-*.tmp
+.gs.tmp
+
 # Node.js
 node_modules/
 dist/
