@@ -16,6 +16,7 @@ def _sanitize_json_text(text: str) -> tuple[str, bool]:
     Returns: (sanitized_text, was_fixed)
     - 已是合法 JSON: 原样返回, was_fixed=False
     - 有尾随多余 } 或 }\n噪声: 截断到首个 depth=0 闭合点, was_fixed=True
+    - 开头 { 但缺外层 } (Per HIMA3361-13544 实际 case): 末尾补 }, was_fixed=True
     - 截断后非合法 JSON: 返回 ('', False) (调用方走原始文本兜底)
     """
     if not text:
@@ -58,6 +59,18 @@ def _sanitize_json_text(text: str) -> tuple[str, bool]:
                     return candidate, True
                 except Exception:
                     return text, False
+    # 兜底: 开头 { 但找不到 } (LLM 漏掉外层闭合, 末尾是 ] 或 ]])
+    # 特征: 从 start 开始 strip 末尾, 末尾是 ], 尝试补 } 修复
+    # 兼容 cut=0 (单个 ]) / cut=1 (LLM 多输出一个 ]) / cut=2 (LLM 多输出两个 ])
+    candidate_tail = s[start:].rstrip()
+    if candidate_tail and candidate_tail.endswith(']'):
+        for cut in range(0, 4):
+            fixed = candidate_tail[:len(candidate_tail) - cut] + '}'
+            try:
+                json.loads(fixed)
+                return fixed, True
+            except Exception:
+                continue
     return text, False
 
 
