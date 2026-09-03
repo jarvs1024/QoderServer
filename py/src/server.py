@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.types import ASGIApp, Scope, Receive, Send
 
 from .config import Config
 from .logger import get_logger, setup_logging
@@ -28,12 +29,8 @@ def create_app(config: Config) -> FastAPI:
 
     app = FastAPI(title='QoderServer', lifespan=lifespan)
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=config.server.cors_origins,
-        allow_methods=['*'],
-        allow_headers=['*'],
-    )
+    # NOTE: add_middleware wraps in reverse order — last added = outermost.
+    # Order: app → auth → CORS (so CORS headers are added last, outermost)
 
     registry = SessionRegistry(config)
     runner = QoderRunner(config)
@@ -55,15 +52,33 @@ def create_app(config: Config) -> FastAPI:
             logger.warning(f'Runner init failed (non-fatal): {e}')
         registry.start_scanners()
 
-    @app.middleware('http')
-    async def auth_middleware(request: Request, call_next):
-        if request.url.path in ('/healthz', '/readyz'):
-            return await call_next(request)
-        if config.server.api_key:
-            api_key = request.headers.get('x-api-key', '')
-            if api_key != config.server.api_key:
-                return Response(status_code=401, content='{"error":"Invalid or missing X-API-Key"}', media_type='application/json')
-        return await call_next(request)
+    # Pure ASGI auth middleware — avoids BaseHTTPMiddleware which buffers StreamingResponse (breaks SSE)
+    class ASGIAuthMiddleware:
+        """Pure ASGI middleware for API key auth. Does NOT use BaseHTTPMiddleware
+        to avoid buffering SSE streaming responses."""
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            if scope['type'] == 'http' and scope['path'] not in ('/healthz', '/readyz') and not scope['path'].endswith('/events'):
+                if config.server.api_key:
+                    hdrs = dict(scope.get('headers', []))
+                    api_key = hdrs.get(b'x-api-key', b'').decode()
+                    if api_key != config.server.api_key:
+                        resp = Response(status_code=401, content='{"error":"Invalid or missing X-API-Key"}', media_type='application/json')
+                        await resp(scope, receive, send)
+                        return
+            await self.app(scope, receive, send)
+
+    app.add_middleware(ASGIAuthMiddleware)
+
+    # CORS must be added AFTER auth so it's the outermost middleware
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.server.cors_origins,
+        allow_methods=['*'],
+        allow_headers=['*'],
+    )
 
     sessions.init_routes(registry, runner, config)
     events.init_events_routes(registry)

@@ -101,4 +101,5 @@ async def delete_batch(batch_id: str):
         return Response(status_code=404, content='{"error":"Batch not found"}', media_type='application/json')
     for tid in batch['taskIds']:
         _task_store.delete(tid)
+    get_logger().info(f'Batch deleted: {batch_id} ({len(batch["taskIds"])} tasks)')
     return Response(status_code=204)

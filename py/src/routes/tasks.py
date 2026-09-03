@@ -53,6 +53,7 @@ async def _run_task(task: 'TaskRecord') -> None:
 
     task.status = 'running'
     task.started_at = time.time()
+    logger.info(f'Task started: {task.task_id} batch={task.batch_id or "-"}')
 
     prompt = task.prompt
     if task.artifact_id:
@@ -91,6 +92,7 @@ async def _run_task(task: 'TaskRecord') -> None:
         task.finished_at = time.time()
         if task.duration_ms == 0:
             task.duration_ms = int((task.finished_at - task.started_at) * 1000)
+        logger.info(f'Task completed: {task.task_id} status={task.status} duration={task.duration_ms}ms')
 
     except Exception as e:
         logger.error(f'Task {task.task_id} error: {e}')
@@ -113,6 +115,8 @@ async def create_task(request: Request):
         system_prompt=body.get('systemPrompt'),
         artifact_id=body.get('artifactId'),
     )
+    logger = get_logger()
+    logger.info(f'Task created: {task.task_id} sync={body.get("sync", False)}')
 
     if body.get('sync'):
         await _run_task(task)
@@ -142,6 +146,7 @@ async def create_task_stream(request: Request):
 
     turn_id = str(uuid.uuid4())
     opts = _build_options(body.get('systemPrompt'))
+    logger.info(f'Task stream started: turn={turn_id}')
 
     async def task_stream():
         seq = SeqCounter()

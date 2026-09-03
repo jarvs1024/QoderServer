@@ -88,7 +88,7 @@ class SessionActor:
 
     def _on_turn_timeout(self, turn_id: str) -> None:
         logger = get_logger()
-        logger.warning(f'Turn timeout: {turn_id}')
+        logger.warning(f'Turn timeout: session={self.session_id} turn={turn_id}')
         self.push_event(ServerEvent(
             turn_id=turn_id, type='turn.error',
             payload={'subtype': 'timeout', 'message': 'Turn exceeded time limit'},
@@ -115,6 +115,8 @@ class SessionActor:
         pass  # TODO: implement via QoderSDKClient
 
     async def close(self) -> None:
+        logger = get_logger()
+        logger.info(f'Session closing: {self.session_id} status={self.status}')
         self.status = 'closing'
         for handle in self._turn_timeouts.values():
             handle.cancel()

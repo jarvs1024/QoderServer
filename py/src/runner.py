@@ -50,6 +50,7 @@ class QoderRunner:
         on_event: Callable[[ServerEvent], None],
         on_auth_expired: Callable | None = None,
         resume: str | None = None,
+        turn_id: str = '',
     ) -> tuple[Any, Callable[[str], None], Callable[[], None]]:
         logger = get_logger()
         options = self._build_options(cwd, resume, on_auth_expired)
@@ -57,14 +58,18 @@ class QoderRunner:
 
         async def _consume() -> None:
             try:
+                logger.info(f'SDK query starting: session={session_id} turn={turn_id}')
                 msg_count = 0
                 async for msg in query(prompt=initial_text, options=options):
                     msg_count += 1
                     cls_name = type(msg).__name__
-                    events = map_sdk_message(msg, seq, '')
+                    events = map_sdk_message(msg, seq, turn_id)
                     if events:
                         for ev in events:
-                            logger.info(f'Event generated: type={ev.type} seq={ev.seq}')
+                            if ev.type.startswith('delta.'):
+                                logger.debug(f'Event generated: type={ev.type} seq={ev.seq}')
+                            else:
+                                logger.info(f'Event generated: type={ev.type} seq={ev.seq}')
                             on_event(ev)
                     else:
                         logger.debug(f'msg#{msg_count} class={cls_name} -> no events')
