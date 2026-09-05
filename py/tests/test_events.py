@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
+
 import pytest
-from src.events import ServerEvent, SeqCounter, map_sdk_message
+from src.events import ServerEvent, SeqCounter, map_sdk_message, _sanitize_json_text
 
 
 class SystemMessage:
@@ -214,3 +216,63 @@ class TestMapUnknownMessage:
         seq = SeqCounter()
         result = map_sdk_message(UnknownMsg(), seq, 't1')
         assert result is None
+
+
+class TestSanitizeJsonText:
+    def test_valid_json_passthrough(self):
+        text = '{"summary":"正常","categories":[],"suggestions":["x"]}'
+        fixed, was = _sanitize_json_text(text)
+        assert was is False
+        assert fixed == text
+
+    def test_resync_missing_comma_before_key(self):
+        # HIMA3361 汇总实际 case (2026-09-05): summary 值内丢 `",` 直拼下一个 key
+        bad = (
+            '{"summary":"9个失败用例按根因分为三类：(1) 前置残留异常FW (2例)；'
+            '(2) 烧录进程挂起 (2例)；(3) 安全启动校验 (5例)。签名未使函数受体关}。"categories":['
+            '{"name":"前置残留异常FW","count":2,"caseIds":["HIMA3361-14102","HIMA3361-14103"]},'
+            '{"name":"烧录进程挂起","count":2,"caseIds":["HIMA3361-14107","HIMA3361-14109"]}'
+            '],"suggestions":["d","e","f"]}'
+        )
+        fixed, was = _sanitize_json_text(bad)
+        assert was is True
+        obj = json.loads(fixed)
+        assert len(obj['categories']) == 2
+        assert obj['categories'][0]['caseIds'] == ['HIMA3361-14102', 'HIMA3361-14103']
+        assert obj['suggestions'] == ['d', 'e', 'f']
+
+    def test_resync_keeps_escaped_quotes(self):
+        bad = ('{"summary":"a}。"categories":[{"name":"x \\"CLI System is run\\" y",'
+               '"count":1,"caseIds":["c1"]}],"suggestions":[]}')
+        fixed, was = _sanitize_json_text(bad)
+        assert was is True
+        obj = json.loads(fixed)
+        assert obj['categories'][0]['name'] == 'x "CLI System is run" y'
+
+    def test_resync_key_with_leading_whitespace(self):
+        # key 前有空白/换行时, 重建的 key 名不得包含空白 (否则 parsed['categories'] 取不到)
+        for sep in (' ', '\n', '  '):
+            bad = ('{"summary":"a}。"' + sep + '"categories":[{"name":"n",'
+                   '"count":1,"caseIds":["c"]}],"suggestions":[]}')
+            fixed, was = _sanitize_json_text(bad)
+            assert was is True, (sep, fixed)
+            obj = json.loads(fixed)
+            assert obj['categories'][0]['name'] == 'n', (sep, obj)
+
+    def test_double_close_truncated(self):
+        fixed, was = _sanitize_json_text('{"a":{"b":1}}}')
+        assert was is True
+        assert json.loads(fixed) == {'a': {'b': 1}}
+
+    def test_missing_outer_close_tail_fix(self):
+        fixed, was = _sanitize_json_text('{"summary":"x","list":[1,2]')
+        assert was is True
+        assert json.loads(fixed)['list'] == [1, 2]
+
+    def test_unrepairable_returns_original(self):
+        text = '{"summary":"see "a":1 docs","n":1}'
+        fixed, was = _sanitize_json_text(text)
+        if was:
+            json.loads(fixed)  # 修复过至少必须是合法 JSON
+        else:
+            assert fixed == text
