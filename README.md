@@ -531,7 +531,7 @@ server:
 qoder:
   token: ${QODER_PERSONAL_ACCESS_TOKEN}
   config_dir: test-run/data/qoder
-  model: auto                         # auto | Lite | 具体模型名
+  model: auto                         # 原样透传: auto | lite | 具体模型ID（空串=不传，走 CLI 侧默认）
   proxy: null                         # 出网受限时配置
   profile: readonly                   # readonly | workspace
   persist_session: true

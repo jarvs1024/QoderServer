@@ -33,7 +33,8 @@ def _build_options(system_prompt: str | None = None) -> QoderAgentOptions:
     assert _config is not None
     opts = QoderAgentOptions()
     opts.auth = access_token(_config.qoder.token)
-    opts.model = _config.qoder.model if _config.qoder.model != 'auto' else None
+    # model 原样透传: 配置写 auto / lite / 具体模型ID 就传什么; 空串=不传(CLI 侧默认)
+    opts.model = _config.qoder.model or None
     opts.permission_mode = 'dontAsk'
     opts.disallowed_tools = ['Bash', 'Write', 'Edit']
     opts.include_partial_messages = True
