@@ -50,11 +50,14 @@ class TestLoadConfig:
     def test_loads_from_yaml(self):
         config_path = os.path.join(os.path.dirname(__file__), '..', '..', 'test-run', 'config', 'config.yaml')
         if os.path.exists(config_path):
+            import yaml
             os.environ['QODER_PERSONAL_ACCESS_TOKEN'] = 'test-token'
             config = load_config(config_path)
+            raw = yaml.safe_load(open(config_path))
             assert isinstance(config, Config)
-            assert config.server.port == 8080
-            assert config.session.max_turns == 20
+            # 与 yaml 原文对账而非硬编码模板默认值 (远端配置端口/参数是定制的)
+            assert config.server.port == raw['server']['port']
+            assert config.session.max_turns == raw['session']['max_turns']
 
     def test_missing_file_raises(self, tmp_path):
         with pytest.raises(Exception):

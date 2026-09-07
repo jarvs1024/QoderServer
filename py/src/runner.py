@@ -54,37 +54,61 @@ class QoderRunner:
         turn_id: str = '',
     ) -> tuple[Any, Callable[[str], None], Callable[[], None]]:
         logger = get_logger()
-        options = self._build_options(cwd, resume, on_auth_expired)
-        seq = SeqCounter()
+
+        # 冷启动 initialize 偶发卡死: CLI 子进程连云校验/拉模型目录抖动,
+        # SDK 120s 硬超时 (INITIALIZE_TIMEOUT_MS, 2026-09-07 14:00 实测卡满 126s)。
+        # 只要还没向前端发出过任何事件, 重开 CLI 重试一次, 用户无感。
+        MAX_ATTEMPTS = 2
+        RETRY_ON = 'Control request timeout: initialize'
 
         async def _consume() -> None:
-            try:
-                logger.info(f'SDK query starting: session={session_id} turn={turn_id}')
-                msg_count = 0
-                async for msg in query(prompt=initial_text, options=options):
-                    msg_count += 1
-                    cls_name = type(msg).__name__
-                    events = map_sdk_message(msg, seq, turn_id)
-                    if events:
-                        for ev in events:
-                            if ev.type.startswith('delta.'):
-                                logger.debug(f'Event generated: type={ev.type} seq={ev.seq}')
-                            else:
-                                logger.info(f'Event generated: type={ev.type} seq={ev.seq}')
-                            on_event(ev)
-                    else:
-                        logger.debug(f'msg#{msg_count} class={cls_name} -> no events')
-                    if cls_name == 'ResultMessage':
-                        logger.info(f'Result received: subtype={getattr(msg, "subtype", "?")} is_error={getattr(msg, "is_error", "?")}')
-                        break
-                logger.info(f'Query loop ended, total messages: {msg_count}')
-            except Exception as e:
-                classified = classify_sdk_exception(e)
-                logger.error(f'Session query error: {classified}')
-                on_event(ServerEvent(
-                    seq=seq.next(), type='error',
-                    payload={'message': classified['description']},
-                ))
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                options = self._build_options(cwd, resume, on_auth_expired)
+                seq = SeqCounter()
+                emitted = 0
+                try:
+                    logger.info(f'SDK query starting: session={session_id} turn={turn_id} attempt={attempt}')
+                    msg_count = 0
+                    async for msg in query(prompt=initial_text, options=options):
+                        msg_count += 1
+                        cls_name = type(msg).__name__
+                        events = map_sdk_message(msg, seq, turn_id)
+                        if events:
+                            for ev in events:
+                                emitted += 1
+                                if ev.type.startswith('delta.'):
+                                    logger.debug(f'Event generated: type={ev.type} seq={ev.seq}')
+                                else:
+                                    logger.info(f'Event generated: type={ev.type} seq={ev.seq}')
+                                on_event(ev)
+                        else:
+                            logger.debug(f'msg#{msg_count} class={cls_name} -> no events')
+                        if cls_name == 'ResultMessage':
+                            logger.info(f'Result received: subtype={getattr(msg, "subtype", "?")} is_error={getattr(msg, "is_error", "?")}')
+                            break
+                    logger.info(f'Query loop ended, total messages: {msg_count}')
+                    return
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    classified = classify_sdk_exception(e)
+                    can_retry = (
+                        attempt < MAX_ATTEMPTS
+                        and emitted == 0
+                        and RETRY_ON in classified.get('description', '')
+                    )
+                    if can_retry:
+                        logger.warning(
+                            f'Session query retrying (attempt {attempt}/{MAX_ATTEMPTS}): '
+                            f'session={session_id} turn={turn_id} err={classified["description"]}'
+                        )
+                        continue
+                    logger.error(f'Session query error: {classified}')
+                    on_event(ServerEvent(
+                        seq=seq.next(), type='error',
+                        payload={'message': classified['description']},
+                    ))
+                    return
 
         task = asyncio.create_task(_consume())
 
