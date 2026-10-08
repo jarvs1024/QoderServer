@@ -62,7 +62,8 @@ def _install(monkeypatch, behaviors):
         async for item in behavior():
             yield item
 
-    monkeypatch.setattr('src.runner.query', fake_query)
+    from src.sdk import load_sdk
+    monkeypatch.setattr(load_sdk('cn'), 'query', fake_query)
     monkeypatch.setattr('src.runner.map_sdk_message', _fake_map)
     return calls
 

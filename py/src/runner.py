@@ -3,10 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Callable
 
-from qoder_agent_sdk import query, access_token
-from qoder_agent_sdk import QoderAgentOptions
-
 from .config import Config
+from .sdk import load_sdk
 from .events import ServerEvent, SeqCounter, map_sdk_message
 from .errors import should_retry_result, classify_sdk_exception, sleep_ms
 from .logger import get_logger
@@ -23,10 +21,11 @@ class QoderRunner:
         self._initialized = True
 
     def _build_options(self, cwd: str, resume: str | None = None,
-                       on_auth_expired: Callable | None = None) -> QoderAgentOptions:
+                       on_auth_expired: Callable | None = None) -> Any:
         cfg = self._config
-        opts = QoderAgentOptions()
-        opts.auth = access_token(cfg.qoder.token)
+        sdk = load_sdk(cfg.qoder.edition)
+        opts = sdk.QoderAgentOptions()
+        opts.auth = sdk.access_token(cfg.qoder.token)
         # model 原样透传: 配置写 auto / lite / 具体模型ID 就传什么; 空串=不传(CLI 侧默认)
         opts.model = cfg.qoder.model or None
         opts.proxy = cfg.qoder.proxy
@@ -64,12 +63,13 @@ class QoderRunner:
         async def _consume() -> None:
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 options = self._build_options(cwd, resume, on_auth_expired)
+                sdk = load_sdk(self._config.qoder.edition)
                 seq = SeqCounter()
                 emitted = 0
                 try:
                     logger.info(f'SDK query starting: session={session_id} turn={turn_id} attempt={attempt}')
                     msg_count = 0
-                    async for msg in query(prompt=initial_text, options=options):
+                    async for msg in sdk.query(prompt=initial_text, options=options):
                         msg_count += 1
                         cls_name = type(msg).__name__
                         events = map_sdk_message(msg, seq, turn_id)

@@ -7,10 +7,8 @@ import uuid
 from fastapi import APIRouter, Request, Response
 from starlette.responses import StreamingResponse
 
-from qoder_agent_sdk import query, access_token
-from qoder_agent_sdk import QoderAgentOptions
-
 from ..config import Config
+from ..sdk import load_sdk
 from ..events import SeqCounter, map_sdk_message
 from ..task_store import TaskStore
 from ..artifact_store import ArtifactStore
@@ -29,10 +27,11 @@ def init_task_routes(config: Config, task_store: TaskStore, artifact_store: Arti
     _artifact_store = artifact_store
 
 
-def _build_options(system_prompt: str | None = None) -> QoderAgentOptions:
+def _build_options(system_prompt: str | None = None) -> Any:
     assert _config is not None
-    opts = QoderAgentOptions()
-    opts.auth = access_token(_config.qoder.token)
+    sdk = load_sdk(_config.qoder.edition)
+    opts = sdk.QoderAgentOptions()
+    opts.auth = sdk.access_token(_config.qoder.token)
     # model 原样透传: 配置写 auto / lite / 具体模型ID 就传什么; 空串=不传(CLI 侧默认)
     opts.model = _config.qoder.model or None
     opts.permission_mode = 'dontAsk'
@@ -64,9 +63,10 @@ async def _run_task(task: 'TaskRecord') -> None:
 
     seq = SeqCounter()
     opts = _build_options(task.system_prompt)
+    sdk = load_sdk(_config.qoder.edition)
 
     try:
-        async for msg in query(prompt=prompt, options=opts):
+        async for msg in sdk.query(prompt=prompt, options=opts):
             events = map_sdk_message(msg, seq, task.task_id)
             if events:
                 for ev in events:
@@ -151,8 +151,9 @@ async def create_task_stream(request: Request):
 
     async def task_stream():
         seq = SeqCounter()
+        sdk = load_sdk(_config.qoder.edition)
         try:
-            async for msg in query(prompt=prompt, options=opts):
+            async for msg in sdk.query(prompt=prompt, options=opts):
                 events = map_sdk_message(msg, seq, turn_id)
                 if events:
                     for ev in events:

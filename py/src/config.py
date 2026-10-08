@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -57,6 +57,7 @@ class ServerConfig(CamelModel):
 
 
 class QoderConfig(CamelModel):
+    edition: Literal['cn', 'intl'] = 'cn'
     token: str = Field(min_length=1)
     config_dir: str = 'test-run/data/qoder'
     model: str = 'auto'
