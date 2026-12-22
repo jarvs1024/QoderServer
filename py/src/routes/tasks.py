@@ -34,6 +34,7 @@ def _build_options(system_prompt: str | None = None) -> Any:
     opts.auth = sdk.access_token(_config.qoder.token)
     # model 原样透传: 配置写 auto / lite / 具体模型ID 就传什么; 空串=不传(CLI 侧默认)
     opts.model = _config.qoder.model or None
+    opts.vpc_endpoint = _config.qoder.vpc_endpoint
     opts.permission_mode = 'dontAsk'
     opts.disallowed_tools = ['Bash', 'Write', 'Edit']
     opts.include_partial_messages = True

@@ -13,10 +13,10 @@ from src.routes import tasks as tasks_routes
 from src.runner import QoderRunner
 
 
-def _cfg_with(model: str) -> Config:
+def _cfg_with(model: str, vpc_endpoint: str | None = None) -> Config:
     return Config(
         server=ServerConfig(port=0, host='127.0.0.1', api_key='k'),
-        qoder=QoderConfig(token='t', model=model),
+        qoder=QoderConfig(token='t', model=model, vpc_endpoint=vpc_endpoint),
         session=SessionConfig(),
         warm_pool=WarmPoolConfig(),
         logging=LoggingConfig(dir='/tmp/qoder-test-logs'),
@@ -54,3 +54,19 @@ class TestModelPassthrough:
         tasks_routes.init_task_routes(cfg, None, None)
         opts = tasks_routes._build_options()
         assert opts.model == 'auto'
+
+
+class TestVpcEndpointPassthrough:
+    def test_runner_vpc_endpoint_default_none(self):
+        runner = QoderRunner(_cfg_with('GLM-5.3-Flash'))
+        assert runner._build_options('/tmp').vpc_endpoint is None
+
+    def test_runner_vpc_endpoint_passed_through(self):
+        runner = QoderRunner(_cfg_with('GLM-5.3-Flash', vpc_endpoint='vpc.example.com'))
+        assert runner._build_options('/tmp').vpc_endpoint == 'vpc.example.com'
+
+    def test_tasks_builder_vpc_endpoint_passed_through(self):
+        cfg = _cfg_with('GLM-5.3-Flash', vpc_endpoint='vpc.example.com')
+        tasks_routes.init_task_routes(cfg, None, None)
+        opts = tasks_routes._build_options()
+        assert opts.vpc_endpoint == 'vpc.example.com'

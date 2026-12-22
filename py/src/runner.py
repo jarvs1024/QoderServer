@@ -28,6 +28,7 @@ class QoderRunner:
         opts.auth = sdk.access_token(cfg.qoder.token)
         # model 原样透传: 配置写 auto / lite / 具体模型ID 就传什么; 空串=不传(CLI 侧默认)
         opts.model = cfg.qoder.model or None
+        opts.vpc_endpoint = cfg.qoder.vpc_endpoint
         opts.proxy = cfg.qoder.proxy
         opts.persist_session = False  # simplified for now
         opts.include_partial_messages = True

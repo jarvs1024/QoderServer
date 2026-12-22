@@ -61,6 +61,7 @@ class QoderConfig(CamelModel):
     token: str = Field(min_length=1)
     config_dir: str = 'test-run/data/qoder'
     model: str = 'auto'
+    vpc_endpoint: str | None = None
     proxy: str | None = None
     profile: str = 'readonly'
     system_prompt: str | None = None
